@@ -1,11 +1,13 @@
 <?php
 /**
  * Plugin Name:       ModelGain Agent Readiness Audit
+ * Plugin URI:        https://modelgain.com/products/agent-readiness-audit/
  * Description:       Audit whether a WordPress site is discoverable, understandable, and safely operable by AI agents, with evidence for every finding.
- * Version:           0.1.0
+ * Version:           0.1.1
  * Requires at least: 6.6
  * Requires PHP:      7.4
  * Author:            ModelGain
+ * Author URI:        https://modelgain.com/
  * Text Domain:       modelgain-agent-readiness-audit
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
@@ -18,7 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'MODELGAIN_AGENT_READINESS_AUDIT_FILE', __FILE__ );
-define( 'MODELGAIN_AGENT_READINESS_AUDIT_VERSION', '0.1.0' );
+define( 'MODELGAIN_AGENT_READINESS_AUDIT_VERSION', '0.1.1' );
 define( 'MODELGAIN_AGENT_READINESS_AUDIT_SLUG', 'modelgain-agent-readiness-audit' );
 
 require_once __DIR__ . '/src/class-url-policy.php';

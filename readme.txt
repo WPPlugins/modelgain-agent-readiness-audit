@@ -4,7 +4,7 @@ Tags: ai agents, abilities api, mcp, site health, developer tools
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.1.0
+Stable tag: 0.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -162,6 +162,10 @@ The audit can make bounded HTTP GET requests to the same origin configured as th
 For abilities explicitly marked public, the audit may invoke their permission callback under an anonymous WordPress user context after a default/no-input sample has passed the ability's own input normalization and validation. Permission callbacks are inspected only; third-party execute callbacks are never run.
 
 == Changelog ==
+
+= 0.1.1 =
+* Added canonical Plugin URI and Author URI headers so WordPress.org displays the product homepage link.
+* Packaging: excluded internal `STATE.md` from the release archive.
 
 = 0.1.0 =
 * Added versioned Agent Readiness ruleset 2026.10 with Read, Act, and Manage profiles.
