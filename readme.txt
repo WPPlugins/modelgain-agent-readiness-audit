@@ -1,10 +1,10 @@
 === ModelGain Agent Readiness Audit ===
 Contributors: upaccn
-Tags: ai agents, abilities api, mcp, site health, developer tools
+Tags: ai agents, mcp, ai crawlers, abilities api, security
 Requires at least: 6.6
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.1.1
+Stable tag: 1.0.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -67,6 +67,14 @@ On WordPress versions that provide the Abilities API, the audit inspects registe
 
 When the official WordPress MCP Adapter is present, the audit reports locally observable integration evidence. The plugin does not install or operate an MCP server.
 
+= MCP plugins, AI crawlers and agent credentials =
+
+Many sites now run an MCP server plugin so that AI assistants can read and change content. The audit checks every REST route whose namespace or path has an "mcp" segment, from the official adapter or any third-party MCP plugin. For each endpoint it runs the WordPress permission check as a logged-out visitor for every HTTP method the endpoint accepts, without sending a request, and warns when WordPress would let that visitor through for any of them, so you can confirm the plugin's own token check before an assistant connects. A permission check that cannot be run is reported as unchecked, not as a pass. Route handlers are never called.
+
+The audit also reads robots.txt and shows which AI crawlers may fetch your home page, using the RFC 9309 longest-match rule, with percent-encoded paths compared the way RFC 9309 describes. robots.txt is read from the root of your domain, also when WordPress runs in a subfolder, and judged for the home page path. Crawlers are grouped by purpose: training crawlers such as GPTBot and ClaudeBot, search crawlers, and user-initiated agents such as ChatGPT-User, Claude-User and Perplexity-User that fetch a page when a person asks. Blocking training crawlers is your choice and is never scored as a defect. Blocking user-initiated agents gets a warning, because assistants then cannot read the site even for a person who asks.
+
+In the Manage profile, the audit counts administrator Application Passwords, which most agent and MCP clients use to connect, and warns about ones that have never been used or were last used more than 90 days ago. It checks up to 500 administrator accounts; on a site with more, the result says how many were not checked and is not shown as a pass. Only counts are stored; account names are not.
+
 The plugin also registers three private, manage_options-gated abilities for its own audit/report workflow on compatible WordPress versions. They are not exposed publicly to MCP.
 
 = Experimental signals =
@@ -75,7 +83,7 @@ The audit can report supplemental llms.txt and WebMCP signals, but does not trea
 
 = Reports and automation =
 
-The latest full report and up to five compact historical summaries are stored locally in WordPress options.
+The latest full report and compact historical summaries (five by default) are stored locally in WordPress options.
 
 You can:
 
@@ -103,7 +111,7 @@ The core exposes extension points for policy packs, reporting, and future commer
 * `modelgain_agent_readiness_findings` extends or deliberately replaces evaluated findings.
 * `modelgain_agent_readiness_score_cap` adjusts the policy/safety score cap.
 * `modelgain_agent_readiness_report` filters the final report before local persistence.
-* `modelgain_agent_readiness_history_limit` adjusts compact local history retention, bounded by the core.
+* `modelgain_agent_readiness_history_limit` adjusts compact local history retention (default 5 reports, bounded to 1 to 50).
 * `modelgain_agent_readiness_audit_completed` fires after a report has been stored.
 
 Extensions are responsible for preserving stable finding IDs, evidence semantics, least-privilege behavior, and the core privacy boundary.
@@ -123,7 +131,7 @@ No. It is a diagnostic product. It identifies evidence, uncertainty, and remedia
 
 = Does it send my site data to an AI provider or SaaS service? =
 
-No. There are no AI API calls, remote SaaS calls, licensing calls, or telemetry in version 0.1.0.
+No. There are no AI API calls, remote SaaS calls, licensing calls, or telemetry.
 
 = Why can a finding be Unknown instead of Fail? =
 
@@ -147,7 +155,7 @@ No. WebMCP is treated as an experimental signal and is non-scoring.
 
 = What data is stored? =
 
-The plugin stores the latest full report and up to five compact historical summaries in local WordPress options. Uninstalling the plugin removes those options.
+The plugin stores the latest full report and compact historical summaries (five by default) in local WordPress options. Uninstalling the plugin removes those options.
 
 = Does Site Health run the audit automatically? =
 
@@ -161,7 +169,20 @@ The audit can make bounded HTTP GET requests to the same origin configured as th
 
 For abilities explicitly marked public, the audit may invoke their permission callback under an anonymous WordPress user context after a default/no-input sample has passed the ability's own input normalization and validation. Permission callbacks are inspected only; third-party execute callbacks are never run.
 
+== Screenshots ==
+
+1. Tools > Agent Readiness showing Read, Act, and Manage profile selection, overall score, and domain readiness summary.
+2. Evidence-based findings with stable IDs, severity, remediation guidance, and JSON, Markdown, and remediation-prompt exports.
+3. Tools > Site Health displaying the Agent Readiness Audit status check.
+
 == Changelog ==
+
+= 1.0.0 =
+* New: MCP endpoint check for the official adapter and third-party MCP server plugins. It runs each MCP route's WordPress permission check as a logged-out visitor and warns when that visitor would get through, without calling the endpoint.
+* New: AI crawler access policy from robots.txt for 14 training, search and user-initiated AI crawlers, judged for the home page by the RFC 9309 longest-match rule, with robots.txt read from the domain root. Only blocked user-initiated agents are flagged.
+* New: administrator Application Password review in the Manage profile, with counts only and no account names.
+* Ruleset 2026.12 keeps every 2026.10 rule ID and adds ARA-DISC-008, ARA-SAFE-006 and ARA-SAFE-007. Scores from 0.1.x reports can change because the new checks are scored.
+* Tested with WordPress 7.2.
 
 = 0.1.1 =
 * Added canonical Plugin URI and Author URI headers so WordPress.org displays the product homepage link.

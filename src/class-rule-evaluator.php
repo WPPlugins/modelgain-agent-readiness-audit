@@ -12,13 +12,23 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * Evaluates ruleset 2026.10 against collected facts.
+ * Evaluates ruleset 2026.12 against collected facts.
  */
 final class Rule_Evaluator {
 	/**
 	 * Ruleset version.
 	 */
-	public const RULESET_VERSION = '2026.10';
+	public const RULESET_VERSION = '2026.12';
+
+	/**
+	 * Known AI crawler user-agent tokens, in report order.
+	 */
+	public const AI_CRAWLERS = array( 'GPTBot', 'OAI-SearchBot', 'ChatGPT-User', 'ClaudeBot', 'Claude-SearchBot', 'Claude-User', 'PerplexityBot', 'Perplexity-User', 'Google-Extended', 'Applebot-Extended', 'CCBot', 'meta-externalagent', 'Amazonbot', 'Bytespider' );
+
+	/**
+	 * User-initiated agents that fetch a page when a person asks.
+	 */
+	public const AI_USER_AGENTS = array( 'ChatGPT-User', 'Claude-User', 'Perplexity-User' );
 
 	/**
 	 * Evaluate all rules.
@@ -213,6 +223,21 @@ final class Rule_Evaluator {
 		}
 		$out[] = $this->finding( 'ARA-DISC-007', 'Discoverability', 'Experimental', 'Info', $all, $profile, 'llms.txt experimental signal', $status, $evidence, 'llms.txt may be useful as supplemental documentation, but it is not a mandatory agent-readiness standard.', 'Only publish llms.txt when it has a clear maintenance owner and accurate content.', 'https://llmstxt.org/', 'llms.txt' );
 
+		$ai_bots = $this->ai_crawler_policy( $robots );
+		if ( null === $ai_bots ) {
+			$status   = 'Unknown';
+			$evidence = 'The AI crawler policy could not be read because robots.txt was not reachable as a directives file.';
+		} else {
+			$blocked      = array_keys( array_filter( $ai_bots, static fn( $state ): bool => 'blocked' === $state ) );
+			$allowed      = array_keys( array_filter( $ai_bots, static fn( $state ): bool => 'allowed' === $state ) );
+			$user_blocked = array_values( array_intersect( $blocked, self::AI_USER_AGENTS ) );
+			$status       = empty( $user_blocked ) ? 'Pass' : 'Warning';
+			$evidence     = 'Access to the home page (' . (string) ( $robots['policy_path'] ?? '/' ) . ') per AI crawler, by the robots.txt longest-match rule (RFC 9309). Blocked: ' . ( empty( $blocked ) ? 'none' : implode( ', ', $blocked ) ) . '. Allowed: ' . ( empty( $allowed ) ? 'none' : implode( ', ', $allowed ) ) . '.';
+			if ( ! empty( $user_blocked ) ) {
+				$evidence .= ' User-initiated agents that fetch pages when a person asks are blocked: ' . implode( ', ', $user_blocked ) . '.';
+			}
+		}
+		$out[] = $this->finding( 'ARA-DISC-008', 'Discoverability', 'Emerging', 'Low', $all, $profile, 'AI crawler access policy', $status, $evidence, 'Training, search, and user-initiated AI crawlers are controlled separately. Blocking a user-initiated agent stops assistants from reading the site even when a person asks them to.', 'Decide per crawler purpose. Keep training crawlers blocked if you prefer, but allow user-initiated agents such as ChatGPT-User, Claude-User, and Perplexity-User when you want assistants to read pages for people.', 'https://www.rfc-editor.org/rfc/rfc9309', 'robots.txt AI user agents' );
 		return $out;
 	}
 
@@ -481,6 +506,44 @@ final class Rule_Evaluator {
 
 		$out[] = $this->finding( 'ARA-SAFE-005', 'Safety & Governance', 'Emerging', 'Low', $profiles, $profile, 'Broad public ability exposure review', $status, $evidence, 'Very broad exposure increases the permission, documentation, and client-selection surface even when every tool is individually legitimate.', 'Expose only abilities needed by the intended client workflow and periodically review the public inventory.', 'https://github.com/WordPress/mcp-adapter', 'public ability inventory' );
 
+		$mcp_routes = isset( $facts['mcp']['routes'] ) && is_array( $facts['mcp']['routes'] ) ? $facts['mcp']['routes'] : array();
+		$open       = array_values( array_filter( $mcp_routes, static fn( $route ): bool => is_array( $route ) && (int) ( $route['open_endpoints'] ?? 0 ) > 0 ) );
+		$unchecked  = array_values( array_filter( $mcp_routes, static fn( $route ): bool => is_array( $route ) && (int) ( $route['unchecked_endpoints'] ?? 0 ) > 0 ) );
+		if ( empty( $mcp_routes ) ) {
+			$status   = 'Not Applicable';
+			$evidence = 'No MCP-style REST routes were registered on this site.';
+		} elseif ( ! empty( $open ) ) {
+			$status   = 'Warning';
+			$shown    = array_slice( $open, 0, 20 );
+			$evidence = count( $open ) . ' of ' . count( $mcp_routes ) . ' MCP-style REST route(s) accept a logged-out visitor at the WordPress permission layer (the permission callback is missing or returned true for a logged-out visitor): ' . implode( ', ', array_map( static fn( $route ): string => (string) ( $route['path'] ?? '' ), $shown ) ) . ( count( $open ) > count( $shown ) ? ' and ' . ( count( $open ) - count( $shown ) ) . ' more' : '' ) . '. The plugin may still check its own token inside the request handler; this audit does not send MCP requests to confirm it.';
+		} elseif ( ! empty( $unchecked ) ) {
+			$status   = 'Unknown';
+			$shown    = array_slice( $unchecked, 0, 20 );
+			$evidence = count( $unchecked ) . ' of ' . count( $mcp_routes ) . ' MCP-style REST route(s) have a permission callback that could not be checked for a logged-out visitor: ' . implode( ', ', array_map( static fn( $route ): string => (string) ( $route['path'] ?? '' ), $shown ) ) . ( count( $unchecked ) > count( $shown ) ? ' and ' . ( count( $unchecked ) - count( $shown ) ) . ' more' : '' ) . '. No other MCP route accepts a logged-out visitor.';
+		} else {
+			$status   = 'Pass';
+			$evidence = count( $mcp_routes ) . ' MCP-style REST route(s) were found and every endpoint refused a logged-out visitor at the WordPress permission layer.';
+		}
+		$out[] = $this->finding( 'ARA-SAFE-006', 'Safety & Governance', 'Emerging', 'High', $profiles, $profile, 'MCP endpoint authorization at the WordPress layer', $status, $evidence, 'Third-party MCP server plugins can expose content and site actions to agents. An endpoint that WordPress lets anyone reach depends entirely on the plugin’s own token check.', 'Confirm in the MCP plugin settings that a secret token or application password is required, restrict it to the abilities the client needs, and remove MCP plugins that are no longer used.', 'https://developer.wordpress.org/rest-api/extending-the-rest-api/adding-custom-endpoints/#permissions-callback', 'MCP REST routes' );
+
+		$app = $this->map( $facts, 'app_passwords' );
+		if ( empty( $app ) || empty( $app['available'] ) ) {
+			$status   = 'Not Applicable';
+			$evidence = empty( $app ) ? 'Application Password evidence was not collected.' : 'Application Passwords are not available on this site, so agents cannot connect with them.';
+		} else {
+			$admins_with = (int) ( $app['admins_with'] ?? 0 );
+			$stale       = (int) ( $app['stale'] ?? 0 );
+			$total       = (int) ( $app['passwords'] ?? 0 );
+			$checked     = (int) ( $app['admins'] ?? 0 );
+			$all_admins  = max( $checked, (int) ( $app['admins_total'] ?? 0 ) );
+			$partial     = $all_admins > $checked;
+			$status      = $stale > 0 ? 'Warning' : ( $partial ? 'Unknown' : 'Pass' );
+			$evidence    = $admins_with . ' of ' . $checked . ' administrator account(s) hold ' . $total . ' Application Password(s); ' . $stale . ' have never been used or were last used more than ' . (int) ( $app['stale_days'] ?? 90 ) . ' days ago. Account names are not stored in the report.';
+			if ( $partial ) {
+				$evidence .= ' Only the first ' . $checked . ' of ' . $all_admins . ' administrator accounts were checked, so the rest are not covered by this result.';
+			}
+		}
+		$out[] = $this->finding( 'ARA-SAFE-007', 'Safety & Governance', 'Stable', 'Medium', array( 'manage' ), $profile, 'Administrator Application Password review', $status, $evidence, 'Most agent and MCP clients connect with Application Passwords. An unused administrator password is a full-access credential that nobody is watching.', 'In Users > Profile > Application Passwords, revoke administrator passwords that are unused, and give agents a dedicated least-privilege user instead of an administrator.', 'https://developer.wordpress.org/advanced-administration/security/application-passwords/', 'administrator Application Passwords' );
 		return $out;
 	}
 
@@ -612,6 +675,157 @@ final class Rule_Evaluator {
 		$shown = array_slice( $names, 0, 5 );
 		$text  = empty( $shown ) ? '(unnamed)' : implode( ', ', $shown );
 		return $total > 5 ? $text . ' (+' . ( $total - 5 ) . ' more)' : $text;
+	}
+
+	/**
+	 * Resolve robots.txt access to the home page for each known AI crawler.
+	 *
+	 * Uses RFC 9309 group selection: the group naming the crawler wins over
+	 * the * group. Only the home path is evaluated (the site root, or the
+	 * WordPress folder when WordPress runs in a subfolder), so path-level
+	 * rules such as Disallow: /wp-admin/ do not count as blocking.
+	 *
+	 * @param array<string,mixed> $robots Robots response facts.
+	 * @return array<string,string>|null Crawler => allowed|blocked, or null when unreadable.
+	 */
+	public function ai_crawler_policy( array $robots ): ?array {
+		if ( empty( $robots['ok'] ) ) {
+			return null;
+		}
+		$code = (int) ( $robots['code'] ?? 0 );
+		$body = (string) ( $robots['body'] ?? '' );
+		if ( 200 !== $code ) {
+			if ( $code >= 400 && $code < 500 ) {
+				return array_fill_keys( self::AI_CRAWLERS, 'allowed' );
+			}
+			return null;
+		}
+		if ( 1 === preg_match( '/(?:<!doctype\s+html|<html\b|<body\b)/i', $body ) ) {
+			return null;
+		}
+
+		$groups  = array();
+		$current = null;
+		$in_ua   = false;
+		$lines   = preg_split( '/\r\n|\r|\n/', $body );
+		foreach ( false === $lines ? array() : $lines as $line ) {
+			$line = trim( (string) preg_replace( '/#.*$/', '', (string) $line ) );
+			if ( '' === $line || false === strpos( $line, ':' ) ) {
+				continue;
+			}
+			list( $field, $value ) = array_map( 'trim', explode( ':', $line, 2 ) );
+			$field                 = strtolower( $field );
+			if ( 'user-agent' === $field ) {
+				if ( ! $in_ua || null === $current ) {
+					$groups[] = array(
+						'agents' => array(),
+						'allow'  => array(),
+						'deny'   => array(),
+					);
+					$current  = count( $groups ) - 1;
+				}
+				$groups[ $current ]['agents'][] = strtolower( $value );
+				$in_ua                          = true;
+				continue;
+			}
+			// RFC 9309: only rule lines end a run of user-agent lines; a Sitemap
+			// or other line between user-agent lines does not split the group.
+			if ( 'allow' !== $field && 'disallow' !== $field ) {
+				continue;
+			}
+			$in_ua = false;
+			if ( null === $current ) {
+				continue;
+			}
+			if ( 'disallow' === $field && '' !== $value ) {
+				$groups[ $current ]['deny'][] = $value;
+			} elseif ( 'allow' === $field && '' !== $value ) {
+				$groups[ $current ]['allow'][] = $value;
+			}
+		}
+
+		$path = (string) ( $robots['policy_path'] ?? '/' );
+		if ( '' === $path || '/' !== $path[0] ) {
+			$path = '/';
+		}
+		$path   = self::robots_normalize( $path );
+		$result = array();
+		foreach ( self::AI_CRAWLERS as $bot ) {
+			$token    = strtolower( $bot );
+			$selected = array();
+			$fallback = array();
+			foreach ( $groups as $group ) {
+				if ( in_array( $token, $group['agents'], true ) ) {
+					$selected[] = $group;
+				} elseif ( in_array( '*', $group['agents'], true ) ) {
+					$fallback[] = $group;
+				}
+			}
+			$rules = empty( $selected ) ? $fallback : $selected;
+			// RFC 9309: the longest rule matching the root path wins; Allow wins a tie.
+			$best_length = -1;
+			$best_allow  = true;
+			foreach ( $rules as $group ) {
+				foreach ( array( 'allow', 'deny' ) as $kind ) {
+					foreach ( $group[ $kind ] as $pattern ) {
+						$pattern = self::robots_normalize( (string) $pattern );
+						if ( ! self::robots_pattern_matches( $pattern, $path ) ) {
+							continue;
+						}
+						$length   = strlen( $pattern );
+						$is_allow = 'allow' === $kind;
+						if ( $length > $best_length || ( $length === $best_length && $is_allow ) ) {
+							$best_length = $length;
+							$best_allow  = $is_allow;
+						}
+					}
+				}
+			}
+			$result[ $bot ] = $best_length >= 0 && ! $best_allow ? 'blocked' : 'allowed';
+		}
+		return $result;
+	}
+
+	/**
+	 * Normalize a robots.txt rule or URL path for comparison (RFC 9309 section 2.2.2).
+	 *
+	 * Percent-encoded unreserved characters are decoded, other escapes get upper-case
+	 * hex digits, and bytes outside US-ASCII are percent-encoded, so /%7Ehome and /~home,
+	 * or /caf%C3%A9 and /café, compare as the same path.
+	 *
+	 * @param string $value Rule value or path.
+	 * @return string
+	 */
+	private static function robots_normalize( string $value ): string {
+		$value = (string) preg_replace_callback(
+			'/%([0-9A-Fa-f]{2})/',
+			static function ( array $m ): string {
+				$char = chr( (int) hexdec( $m[1] ) );
+				return preg_match( '/^[A-Za-z0-9\-._~]$/', $char ) ? $char : '%' . strtoupper( $m[1] );
+			},
+			$value
+		);
+		return (string) preg_replace_callback(
+			'/[\x80-\xFF]/',
+			static function ( array $m ): string {
+				return '%' . strtoupper( bin2hex( $m[0] ) );
+			},
+			$value
+		);
+	}
+
+	/**
+	 * Whether a robots.txt path pattern matches a path (RFC 9309: * wildcard, trailing $ end anchor).
+	 *
+	 * @param string $pattern Rule value.
+	 * @param string $path    URL path.
+	 * @return bool
+	 */
+	private static function robots_pattern_matches( string $pattern, string $path ): bool {
+		$anchored = '$' === substr( $pattern, -1 );
+		$body     = $anchored ? substr( $pattern, 0, -1 ) : $pattern;
+		$regex    = '#^' . str_replace( '\*', '.*', preg_quote( $body, '#' ) ) . ( $anchored ? '$' : '' ) . '#';
+		return 1 === preg_match( $regex, $path );
 	}
 
 	/**

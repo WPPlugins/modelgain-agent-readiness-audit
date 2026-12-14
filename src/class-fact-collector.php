@@ -49,25 +49,30 @@ final class Fact_Collector {
 		$home_url = home_url( '/' );
 		$home     = $this->request( $home_url, 'ModelGain-Agent-Readiness-Audit/' . MODELGAIN_AGENT_READINESS_AUDIT_VERSION );
 		$html     = ! empty( $home['body'] ) ? $this->html_analyzer->analyze( (string) $home['body'] ) : array();
-		$robots   = $this->request( home_url( '/robots.txt' ), 'ModelGain-Agent-Readiness-Audit/' . MODELGAIN_AGENT_READINESS_AUDIT_VERSION );
-		$sitemap  = $this->sitemap( $robots, $home_url );
-		$llms     = $this->request( home_url( '/llms.txt' ), 'ModelGain-Agent-Readiness-Audit/' . MODELGAIN_AGENT_READINESS_AUDIT_VERSION );
+		// robots.txt only applies at the root of the host (RFC 9309), also when
+		// WordPress runs in a subfolder; the policy is judged for the home path.
+		$robots                = $this->request( self::origin_root( $home_url ) . 'robots.txt', 'ModelGain-Agent-Readiness-Audit/' . MODELGAIN_AGENT_READINESS_AUDIT_VERSION );
+		$home_path             = (string) wp_parse_url( $home_url, PHP_URL_PATH );
+		$robots['policy_path'] = '' === $home_path ? '/' : $home_path;
+		$sitemap               = $this->sitemap( $robots, $home_url );
+		$llms                  = $this->request( home_url( '/llms.txt' ), 'ModelGain-Agent-Readiness-Audit/' . MODELGAIN_AGENT_READINESS_AUDIT_VERSION );
 
 		$facts = array(
-			'site'      => array(
+			'site'          => array(
 				'home_url'  => $home_url,
 				'site_url'  => site_url( '/' ),
 				'wordpress' => get_bloginfo( 'version' ),
 				'php'       => PHP_VERSION,
 			),
-			'home'      => $home,
-			'robots'    => $robots,
-			'sitemap'   => $sitemap,
-			'llms'      => $llms,
-			'html'      => $html,
-			'agents'    => $this->agent_differential( $home_url, $home ),
-			'abilities' => $this->ability_analyzer->collect(),
-			'mcp'       => $this->mcp_facts(),
+			'home'          => $home,
+			'robots'        => $robots,
+			'sitemap'       => $sitemap,
+			'llms'          => $llms,
+			'html'          => $html,
+			'agents'        => $this->agent_differential( $home_url, $home ),
+			'abilities'     => $this->ability_analyzer->collect(),
+			'mcp'           => $this->mcp_facts(),
+			'app_passwords' => $this->app_password_facts(),
 		);
 
 		/**
@@ -78,6 +83,22 @@ final class Fact_Collector {
 		 * @param array<string,mixed> $facts Collected facts.
 		 */
 		return (array) apply_filters( 'modelgain_agent_readiness_facts', $facts );
+	}
+
+	/**
+	 * Scheme, host and port of a URL, ending in a slash.
+	 *
+	 * @param string $url URL.
+	 * @return string
+	 */
+	private static function origin_root( string $url ): string {
+		$parts = wp_parse_url( $url );
+		if ( ! is_array( $parts ) || empty( $parts['host'] ) ) {
+			return trailingslashit( $url );
+		}
+		$scheme = isset( $parts['scheme'] ) ? $parts['scheme'] : 'https';
+		$port   = isset( $parts['port'] ) ? ':' . (int) $parts['port'] : '';
+		return $scheme . '://' . $parts['host'] . $port . '/';
 	}
 
 	/**
@@ -210,6 +231,148 @@ final class Fact_Collector {
 			'version'                  => defined( 'WP_MCP_VERSION' ) ? (string) constant( 'WP_MCP_VERSION' ) : '',
 			'route'                    => $route,
 			'observability_capability' => $detected,
+			'routes'                   => $this->mcp_routes(),
 		);
+	}
+
+	/**
+	 * Inspect registered MCP-style REST routes without calling them.
+	 *
+	 * Covers the official adapter and third-party MCP server plugins: every
+	 * route whose namespace or path has an "mcp" segment. Only the WordPress
+	 * permission layer is inspected: each endpoint's permission callback is run
+	 * once as a logged-out visitor, with no request sent and no route handler
+	 * run. A callback that fails or cannot be run is reported as unchecked.
+	 *
+	 * @return array<int,array<string,mixed>>
+	 */
+	private function mcp_routes(): array {
+		if ( ! function_exists( 'rest_get_server' ) ) {
+			return array();
+		}
+		$out = array();
+		foreach ( rest_get_server()->get_routes() as $path => $endpoints ) {
+			$path = (string) $path;
+			if ( 1 !== preg_match( '/(?:^|[\/_-])mcp(?:$|[\/_-])/i', $path ) ) {
+				continue;
+			}
+			$open      = 0;
+			$unchecked = 0;
+			$total     = 0;
+			foreach ( (array) $endpoints as $endpoint ) {
+				if ( ! is_array( $endpoint ) ) {
+					continue;
+				}
+				++$total;
+				$verdict = $this->anonymous_permission( $endpoint, $path );
+				if ( 'open' === $verdict ) {
+					++$open;
+				} elseif ( 'unchecked' === $verdict ) {
+					++$unchecked;
+				}
+			}
+			$out[] = array(
+				'path'                => $path,
+				'endpoints'           => $total,
+				'open_endpoints'      => $open,
+				'unchecked_endpoints' => $unchecked,
+			);
+		}
+		return $out;
+	}
+
+	/**
+	 * Whether WordPress lets a logged-out visitor past one endpoint's permission check.
+	 *
+	 * @param array<string,mixed> $endpoint Endpoint definition.
+	 * @param string              $path     Route path.
+	 * @return string open, closed or unchecked.
+	 */
+	private function anonymous_permission( array $endpoint, string $path ): string {
+		$callback = $endpoint['permission_callback'] ?? null;
+		if ( null === $callback || '__return_true' === $callback ) {
+			return 'open';
+		}
+		if ( '__return_false' === $callback ) {
+			return 'closed';
+		}
+		if ( ! is_callable( $callback ) || ! class_exists( '\\WP_REST_Request' ) ) {
+			return 'unchecked';
+		}
+		$methods = isset( $endpoint['methods'] ) && is_array( $endpoint['methods'] ) ? array_keys( array_filter( $endpoint['methods'] ) ) : array();
+		if ( empty( $methods ) ) {
+			$methods = array( 'GET' );
+		}
+		// Every method of the endpoint is checked: one open method makes the endpoint open.
+		$verdict = 'closed';
+		$user_id = get_current_user_id();
+		wp_set_current_user( 0 );
+		try {
+			foreach ( $methods as $method ) {
+				try {
+					$result = call_user_func( $callback, new \WP_REST_Request( strtoupper( (string) $method ), $path ) );
+				} catch ( \Throwable $e ) {
+					$result = null;
+				}
+				if ( true === $result ) {
+					$verdict = 'open';
+					break;
+				}
+				if ( false !== $result && ! is_wp_error( $result ) ) {
+					$verdict = 'unchecked';
+				}
+			}
+		} finally {
+			wp_set_current_user( $user_id );
+		}
+		return $verdict;
+	}
+
+	/**
+	 * Count administrator Application Passwords without storing names.
+	 *
+	 * @return array<string,mixed>
+	 */
+	private function app_password_facts(): array {
+		$available = function_exists( 'wp_is_application_passwords_available' ) && wp_is_application_passwords_available() && class_exists( '\\WP_Application_Passwords' );
+		$facts     = array(
+			'available'    => $available,
+			'admins'       => 0,
+			'admins_total' => 0,
+			'admins_with'  => 0,
+			'passwords'    => 0,
+			'stale'        => 0,
+			'stale_days'   => 90,
+		);
+		if ( ! $available ) {
+			return $facts;
+		}
+		$cutoff                = time() - 90 * DAY_IN_SECONDS;
+		$query                 = new \WP_User_Query(
+			array(
+				'role'        => 'administrator',
+				'fields'      => 'ID',
+				'number'      => 500,
+				'count_total' => true,
+			)
+		);
+		$ids                   = $query->get_results();
+		$facts['admins_total'] = (int) $query->get_total();
+		foreach ( (array) $ids as $user_id ) {
+			++$facts['admins'];
+			$passwords = \WP_Application_Passwords::get_user_application_passwords( (int) $user_id );
+			if ( empty( $passwords ) ) {
+				continue;
+			}
+			++$facts['admins_with'];
+			foreach ( $passwords as $item ) {
+				++$facts['passwords'];
+				$last = isset( $item['last_used'] ) ? (int) $item['last_used'] : 0;
+				if ( $last <= 0 || $last < $cutoff ) {
+					++$facts['stale'];
+				}
+			}
+		}
+		return $facts;
 	}
 }
