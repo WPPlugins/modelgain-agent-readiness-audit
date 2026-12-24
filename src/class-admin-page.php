@@ -39,6 +39,13 @@ final class Admin_Page {
 	private Exporter $exporter;
 
 	/**
+	 * Scorecard renderer.
+	 *
+	 * @var Scorecard
+	 */
+	private Scorecard $scorecard;
+
+	/**
 	 * Page hook.
 	 *
 	 * @var string
@@ -48,14 +55,16 @@ final class Admin_Page {
 	/**
 	 * Constructor.
 	 *
-	 * @param Audit_Engine $engine Audit engine.
-	 * @param Storage      $storage Storage.
-	 * @param Exporter     $exporter Exporter.
+	 * @param Audit_Engine   $engine    Audit engine.
+	 * @param Storage        $storage   Storage.
+	 * @param Exporter       $exporter  Exporter.
+	 * @param Scorecard|null $scorecard Scorecard renderer.
 	 */
-	public function __construct( Audit_Engine $engine, Storage $storage, Exporter $exporter ) {
-		$this->engine   = $engine;
-		$this->storage  = $storage;
-		$this->exporter = $exporter;
+	public function __construct( Audit_Engine $engine, Storage $storage, Exporter $exporter, ?Scorecard $scorecard = null ) {
+		$this->engine    = $engine;
+		$this->storage   = $storage;
+		$this->exporter  = $exporter;
+		$this->scorecard = $scorecard ?? new Scorecard();
 	}
 
 	/**
@@ -70,6 +79,7 @@ final class Admin_Page {
 		add_action( 'admin_post_modelgain_ara_export_json', array( $this, 'export_json' ) );
 		add_action( 'admin_post_modelgain_ara_export_markdown', array( $this, 'export_markdown' ) );
 		add_action( 'admin_post_modelgain_ara_export_prompt', array( $this, 'export_prompt' ) );
+		add_action( 'admin_post_modelgain_ara_export_scorecard', array( $this, 'export_scorecard' ) );
 		add_filter( 'plugin_action_links_' . plugin_basename( MODELGAIN_AGENT_READINESS_AUDIT_FILE ), array( $this, 'action_links' ) );
 	}
 
@@ -128,6 +138,13 @@ final class Admin_Page {
 			array(),
 			MODELGAIN_AGENT_READINESS_AUDIT_VERSION
 		);
+		wp_enqueue_script(
+			'modelgain-agent-readiness-scorecard',
+			plugins_url( 'assets/scorecard.js', MODELGAIN_AGENT_READINESS_AUDIT_FILE ),
+			array(),
+			MODELGAIN_AGENT_READINESS_AUDIT_VERSION,
+			true
+		);
 	}
 
 	/**
@@ -176,6 +193,27 @@ final class Admin_Page {
 		$this->require_admin();
 		check_admin_referer( 'modelgain_ara_export_prompt' );
 		$this->download( 'agent-readiness-remediation.txt', 'text/plain; charset=utf-8', $this->exporter->remediation_prompt( $this->required_report() ) );
+	}
+
+	/**
+	 * Download self-contained, redacted HTML scorecard.
+	 *
+	 * @return void
+	 */
+	public function export_scorecard(): void {
+		$this->require_admin();
+		check_admin_referer( 'modelgain_ara_export_scorecard' );
+		$include_host        = isset( $_POST['include_host'] ) && '1' === sanitize_key( wp_unslash( $_POST['include_host'] ) );
+		$include_attribution = isset( $_POST['include_attribution'] ) && '1' === sanitize_key( wp_unslash( $_POST['include_attribution'] ) );
+		$report              = $this->required_report();
+		$profile             = $this->engine->normalize_profile( (string) ( $report['profile'] ?? 'read' ) );
+		$filename            = 'agent-readiness-scorecard-' . $profile . '.html';
+		$this->download(
+			$filename,
+			'text/html; charset=utf-8',
+			$this->scorecard->html( $report, $include_host, $include_attribution ),
+			"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none';"
+		);
 	}
 
 	/**
@@ -305,11 +343,14 @@ final class Admin_Page {
 				<?php endforeach; ?>
 			</div>
 			<div class="ara-exports">
+				<button type="button" class="button button-secondary" id="ara-share-toggle" aria-expanded="false" aria-controls="ara-share-panel"><?php esc_html_e( 'Share scorecard', 'modelgain-agent-readiness-audit' ); ?></button>
 				<a class="button" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=modelgain_ara_export_json' ), 'modelgain_ara_export_json' ) ); ?>"><?php esc_html_e( 'JSON', 'modelgain-agent-readiness-audit' ); ?></a>
 				<a class="button" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=modelgain_ara_export_markdown' ), 'modelgain_ara_export_markdown' ) ); ?>"><?php esc_html_e( 'Markdown', 'modelgain-agent-readiness-audit' ); ?></a>
 				<a class="button" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=modelgain_ara_export_prompt' ), 'modelgain_ara_export_prompt' ) ); ?>"><?php esc_html_e( 'Remediation prompt', 'modelgain-agent-readiness-audit' ); ?></a>
 			</div>
 		</div>
+
+		<?php $this->render_scorecard_panel( $report ); ?>
 
 		<section class="ara-findings">
 			<h2><?php esc_html_e( 'Findings', 'modelgain-agent-readiness-audit' ); ?></h2>
@@ -412,19 +453,91 @@ final class Admin_Page {
 	}
 
 	/**
-	 * Stream a generated text artifact.
+	 * Render the shareable scorecard preview and local export controls.
 	 *
-	 * @param string $filename File name.
-	 * @param string $content_type MIME type.
-	 * @param string $body Body.
+	 * @param array<string,mixed> $report Report.
 	 * @return void
 	 */
-	private function download( string $filename, string $content_type, string $body ): void {
+	private function render_scorecard_panel( array $report ): void {
+		$default_data = $this->scorecard->build( $report, false, false );
+		$preview_data = $this->scorecard->build( $report, true, true );
+		$preview_host = (string) ( $preview_data['site_host'] ?? '' );
+		$payload_json = wp_json_encode( $preview_data );
+		?>
+		<details class="ara-share-panel" id="ara-share-panel" data-scorecard="<?php echo esc_attr( is_string( $payload_json ) ? $payload_json : '{}' ); ?>">
+			<summary class="ara-share-panel__summary">
+				<span class="ara-share-panel__title"><?php esc_html_e( 'Shareable Readiness Scorecard', 'modelgain-agent-readiness-audit' ); ?></span>
+				<span class="ara-share-panel__subtitle"><?php esc_html_e( 'Local preview · redacted by default · HTML, PNG, copy, or print/PDF', 'modelgain-agent-readiness-audit' ); ?></span>
+			</summary>
+
+			<div class="ara-share-panel__body">
+				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="ara-share-controls">
+					<input type="hidden" name="action" value="modelgain_ara_export_scorecard">
+					<?php wp_nonce_field( 'modelgain_ara_export_scorecard' ); ?>
+
+					<fieldset class="ara-share-options">
+						<legend class="screen-reader-text"><?php esc_html_e( 'Scorecard sharing options', 'modelgain-agent-readiness-audit' ); ?></legend>
+						<?php if ( '' !== $preview_host ) : ?>
+							<label class="ara-share-option" for="ara-sc-include-host">
+								<input type="checkbox" id="ara-sc-include-host" name="include_host" value="1">
+								<span>
+									<?php
+									echo esc_html(
+										sprintf(
+											/* translators: %s: sanitized site hostname. */
+											__( 'Include site host (%s)', 'modelgain-agent-readiness-audit' ),
+											$preview_host
+										)
+									);
+									?>
+								</span>
+							</label>
+						<?php endif; ?>
+						<label class="ara-share-option" for="ara-sc-include-attribution">
+							<input type="checkbox" id="ara-sc-include-attribution" name="include_attribution" value="1">
+							<span><?php esc_html_e( 'Include ModelGain attribution & "Run your own audit" WordPress.org link', 'modelgain-agent-readiness-audit' ); ?></span>
+						</label>
+					</fieldset>
+
+					<div class="ara-share-actions">
+						<button type="submit" class="button button-primary"><?php esc_html_e( 'Download HTML', 'modelgain-agent-readiness-audit' ); ?></button>
+						<button type="button" class="button" id="ara-sc-png"><?php esc_html_e( 'Download PNG', 'modelgain-agent-readiness-audit' ); ?></button>
+						<button type="button" class="button" id="ara-sc-copy"><?php esc_html_e( 'Copy summary', 'modelgain-agent-readiness-audit' ); ?></button>
+						<button type="button" class="button" id="ara-sc-print"><?php esc_html_e( 'Print / Save PDF', 'modelgain-agent-readiness-audit' ); ?></button>
+						<span class="ara-share-status" id="ara-sc-status" role="status" aria-live="polite"></span>
+					</div>
+				</form>
+
+				<p class="description ara-share-privacy">
+					<?php esc_html_e( 'Generated locally with zero external requests. By default, site identity, server versions, internal REST routes, sitemap paths, and ability names are omitted. Preview updates live before you export.', 'modelgain-agent-readiness-audit' ); ?>
+				</p>
+
+				<div class="ara-share-preview-stage">
+					<?php echo $this->scorecard->render_card( $default_data, true, $preview_host ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Scorecard::render_card escapes every dynamic value with esc_html/esc_attr/esc_url. ?>
+				</div>
+			</div>
+		</details>
+		<?php
+	}
+
+	/**
+	 * Stream a generated artifact.
+	 *
+	 * @param string $filename     File name.
+	 * @param string $content_type MIME type.
+	 * @param string $body         Body.
+	 * @param string $csp          Optional Content-Security-Policy header.
+	 * @return void
+	 */
+	private function download( string $filename, string $content_type, string $body, string $csp = '' ): void {
 		nocache_headers();
 		send_nosniff_header();
 		header( 'Content-Type: ' . $content_type );
 		header( 'Content-Disposition: attachment; filename="' . $filename . '"' );
-		echo $body; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Download body is generated, non-HTML report content.
+		if ( '' !== $csp ) {
+			header( 'Content-Security-Policy: ' . $csp );
+		}
+		echo $body; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Download body is generated report or escaped scorecard output.
 		exit;
 	}
 

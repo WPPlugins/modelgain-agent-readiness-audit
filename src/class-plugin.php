@@ -43,9 +43,10 @@ final class Plugin {
 	public function register(): void {
 		$storage     = new Storage();
 		$exporter    = new Exporter();
+		$scorecard   = new Scorecard();
 		$collector   = new Fact_Collector( new HTML_Analyzer(), new Ability_Analyzer() );
 		$engine      = new Audit_Engine( $collector, new Rule_Evaluator(), new Scoring(), $storage );
-		$admin       = new Admin_Page( $engine, $storage, $exporter );
+		$admin       = new Admin_Page( $engine, $storage, $exporter, $scorecard );
 		$site_health = new Site_Health( $storage );
 		$cli         = new CLI_Command( $engine, $exporter );
 		$abilities   = new Abilities( $engine, $storage );

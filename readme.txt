@@ -4,7 +4,7 @@ Tags: ai agents, mcp, ai crawlers, abilities api, security
 Requires at least: 6.6
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.0
+Stable tag: 1.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -89,10 +89,20 @@ You can:
 
 * review the report at Tools > Agent Readiness;
 * compare the current audit with the previous audit for the same profile;
+* preview and share a redacted Agent Readiness Scorecard (self-contained HTML, local PNG, clipboard summary, or print/PDF);
 * export JSON;
 * export Markdown;
 * export a deterministic remediation prompt generated from the report data;
 * use WP-CLI for repeatable audits.
+
+= Shareable Readiness Scorecard =
+
+When you need to share an audit snapshot with a client, teammate, or reviewer without exposing raw evidence logs, open **Share scorecard** on Tools > Agent Readiness.
+
+* Redacted by default: site identity, server versions, internal REST routes, sitemap URLs, and ability names are omitted.
+* Live preview before export: optionally opt in to include the sanitized site hostname or a ModelGain attribution footer explaining how recipients can run the same free read-only audit on their own WordPress site.
+* Fully local and offline-ready: download a zero-network standalone HTML scorecard (with strict Content-Security-Policy and print styles), render a crisp PNG locally in your browser, copy a concise plain-text summary, or print/save to PDF.
+* Honest diagnostic framing: every scorecard includes overall score, evidence confidence, safety cap (if active), profile, ruleset version, UTC date, domain breakdown, and top priority rule IDs—explicitly labeled as a point-in-time diagnostic snapshot, not a certification.
 
 WP-CLI examples:
 
@@ -157,6 +167,10 @@ No. WebMCP is treated as an experimental signal and is non-scoring.
 
 The plugin stores the latest full report and compact historical summaries (five by default) in local WordPress options. Uninstalling the plugin removes those options.
 
+= Does sharing a scorecard upload anything or add links to my site? =
+
+No. Scorecards are generated locally in WordPress and your browser with zero external requests and zero front-end changes. Site identity and ModelGain attribution are both off by default and only included inside an exported scorecard when you explicitly check those options in the preview.
+
 = Does Site Health run the audit automatically? =
 
 No. Site Health reads the latest stored result only.
@@ -164,6 +178,8 @@ No. Site Health reads the latest stored result only.
 == Privacy ==
 
 ModelGain Agent Readiness Audit does not send telemetry or data to a ModelGain service.
+
+Shareable scorecards (HTML, PNG, clipboard summary, and print/PDF) are rendered locally with zero outbound network requests. By default they omit the site hostname, WordPress/PHP versions, internal REST routes, sitemap URLs, and ability names. Including the sanitized site host or product attribution link is strictly opt-in inside the admin preview.
 
 The audit can make bounded HTTP GET requests to the same origin configured as the site's WordPress home URL. These requests do not include WordPress authentication cookies, Authorization headers, URL-embedded credentials, request bodies, or customer data. The plugin does not follow redirects.
 
@@ -176,6 +192,12 @@ For abilities explicitly marked public, the audit may invoke their permission ca
 3. Tools > Site Health displaying the Agent Readiness Audit status check.
 
 == Changelog ==
+
+= 1.1.0 =
+* New: Shareable Agent Readiness Scorecard on Tools > Agent Readiness with live preview, self-contained zero-network HTML download, local browser PNG export, one-click clipboard summary, and single-page Print / Save PDF layout.
+* Privacy by default: scorecards omit site identity, server versions, internal REST routes, sitemap paths, and custom ability names unless the sanitized site host is explicitly opted in.
+* Opt-in attribution: optional footer shows recipients how to run the same free read-only audit on their own WordPress site via WordPress.org, off by default.
+* Honest diagnostic scope: scorecards display overall score, separate evidence confidence, safety cap (when active), profile, ruleset version, UTC timestamp, domain breakdown, and top redacted priority rule IDs—explicitly labeled as a diagnostic snapshot, not a certification.
 
 = 1.0.0 =
 * New: MCP endpoint check for the official adapter and third-party MCP server plugins. It runs each MCP route's WordPress permission check as a logged-out visitor and warns when that visitor would get through, without calling the endpoint.
